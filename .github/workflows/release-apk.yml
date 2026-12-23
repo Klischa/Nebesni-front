@@ -18,10 +18,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
@@ -61,6 +61,8 @@ jobs:
 
           [ -f work/index.html ] || { echo "::error::work/index.html отсутствует"; exit 1; }
           [ -f apk34.My1S7G3x/AndroidManifest.xml ] || { echo "::error::нет AndroidManifest.xml"; exit 1; }
+          # ВНИМАНИЕ: classes.dex берётся готовым из репозитория (Java-исходников нет),
+          # поэтому при изменении нативной части dex надо обновлять вручную.
           [ -f apk34.My1S7G3x/classes.dex ] || { echo "::error::нет classes.dex"; exit 1; }
 
           rm -rf build && mkdir -p build/assets build/res/drawable
@@ -147,7 +149,6 @@ jobs:
             gh release create "$TAG" "$OUT" "$SUM" \
               --repo "$GITHUB_REPOSITORY" \
               --title "SkyFront ${NAME}" \
-              --notes "Автосборка из тега ${TAG}. APK подписан v2+v3." \
-              --prerelease \
+              --notes "Автосборка из тега ${TAG} (коммит ${GITHUB_SHA::7}). APK подписан v2+v3; контрольная сумма — в приложенном .sha256." \
               --verify-tag
           fi
