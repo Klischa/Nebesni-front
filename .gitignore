@@ -2,3 +2,8 @@
 node_modules/
 .tmpgh/
 *.log
+
+# локальные артефакты проверки/сборки
+build/
+*.bak
+apk*-check-sign.*/

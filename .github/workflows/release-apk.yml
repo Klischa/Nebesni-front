@@ -1,0 +1,153 @@
+name: Release APK
+
+# Автосборка APK и публикация GitHub Release при пуше тега вида v3.9
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Version from tag
+        id: ver
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          VER="${TAG#v}"
+          VER_NUM="$(printf '%s\n' "$VER" | grep -oE '[0-9]+(\.[0-9]+)*' | head -n1)"
+          IFS='.' read -r MA MI PA <<< "$VER_NUM"
+          MA="${MA:-0}"; MI="${MI:-0}"; PA="${PA:-0}"
+          CODE=$(( MA*10000 + MI*100 + PA ))
+          echo "tag=$TAG"   >> "$GITHUB_OUTPUT"
+          echo "name=$VER" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "Tag=$TAG | versionName=$VER | versionCode=$CODE"
+
+      - name: Build unsigned APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          [ -d "$SDK" ] || { echo "::error::Android SDK не найден в $SDK"; exit 1; }
+
+          BUILD_TOOLS="$(ls -d "$SDK"/build-tools/* 2>/dev/null | sort -V | tail -1 || true)"
+          ANDROID_JAR="$(ls -d "$SDK"/platforms/android-*/android.jar 2>/dev/null | sort -V | tail -1 || true)"
+          [ -n "$BUILD_TOOLS" ] || { echo "::error::build-tools не найдены"; exit 1; }
+          [ -n "$ANDROID_JAR" ] || { echo "::error::platforms/android-*/android.jar не найден"; exit 1; }
+
+          AAPT="$BUILD_TOOLS/aapt"
+          ZIPALIGN="$BUILD_TOOLS/zipalign"
+          echo "build-tools: $BUILD_TOOLS"
+          echo "platform-jar: $ANDROID_JAR"
+
+          [ -f work/index.html ] || { echo "::error::work/index.html отсутствует"; exit 1; }
+          [ -f apk34.My1S7G3x/AndroidManifest.xml ] || { echo "::error::нет AndroidManifest.xml"; exit 1; }
+          [ -f apk34.My1S7G3x/classes.dex ] || { echo "::error::нет classes.dex"; exit 1; }
+
+          rm -rf build && mkdir -p build/assets build/res/drawable
+          cp work/index.html                             build/assets/index.html
+          cp apk34.My1S7G3x/res/drawable/skyfront.xml     build/res/drawable/skyfront.xml
+
+          sed -e "s/android:versionCode=\"[0-9]*\"/android:versionCode=\"${{ steps.ver.outputs.code }}\"/" \
+              -e "s/android:versionName=\"[^\"]*\"/android:versionName=\"${{ steps.ver.outputs.name }}\"/" \
+              apk34.My1S7G3x/AndroidManifest.xml > build/AndroidManifest.xml
+          echo '--- manifest ---'
+          cat build/AndroidManifest.xml
+
+          "$AAPT" package -f \
+            -M build/AndroidManifest.xml \
+            -A build/assets \
+            -S build/res \
+            -I "$ANDROID_JAR" \
+            -F build/unsigned.apk
+
+          ( cd build && zip -q -X unsigned.apk ../apk34.My1S7G3x/classes.dex )
+
+          "$ZIPALIGN" -p -f 4 build/unsigned.apk build/aligned.apk
+          echo "aligned.apk: $(stat -c%s build/aligned.apk) байт"
+
+      - name: Decode keystore
+        shell: bash
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KS_B64:-}" ]; then
+            echo "::error::Секрет ANDROID_KEYSTORE_BASE64 не задан (Settings → Secrets and variables → Actions)"
+            exit 1
+          fi
+          printf '%s' "$KS_B64" | base64 -d > "$RUNNER_TEMP/offline.p12"
+          chmod 600 "$RUNNER_TEMP/offline.p12"
+          echo "keystore: $(stat -c%s "$RUNNER_TEMP/offline.p12") байт"
+
+      - name: Sign APK
+        shell: bash
+        env:
+          KS_PASS:  ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          APKSIGNER="$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)/apksigner"
+          [ -n "${KS_PASS:-}" ] || { echo "::error::Секрет ANDROID_KEYSTORE_PASSWORD не задан"; exit 1; }
+          ALIAS="${KS_ALIAS:-skyfront-offline}"
+          NAME="${{ steps.ver.outputs.name }}"
+          OUT="build/SkyFront-${NAME}-release.apk"
+
+          "$APKSIGNER" sign \
+            --ks "$RUNNER_TEMP/offline.p12" \
+            --ks-type PKCS12 \
+            --ks-key-alias "$ALIAS" \
+            --ks-pass "env:KS_PASS" \
+            --v1-signing-enabled false \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out "$OUT" \
+            build/aligned.apk
+
+          echo '--- verify ---'
+          "$APKSIGNER" verify --verbose --print-certs "$OUT" | head -20
+
+          ( cd build && sha256sum "$(basename "$OUT")" | tee "$(basename "$OUT").sha256" )
+
+      - name: Create GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.ver.outputs.tag }}"
+          NAME="${{ steps.ver.outputs.name }}"
+          OUT="build/SkyFront-${NAME}-release.apk"
+          SUM="${OUT}.sha256"
+
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Релиз $TAG уже существует — обновляю файлы"
+            gh release upload "$TAG" "$OUT" "$SUM" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" "$OUT" "$SUM" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "SkyFront ${NAME}" \
+              --notes "Автосборка из тега ${TAG}. APK подписан v2+v3." \
+              --prerelease \
+              --verify-tag
+          fi
