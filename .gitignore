@@ -1,15 +1,4 @@
-# крупные черновики и артефакты сборки
-orig/
-apk*/
-work/index.html
-patches/_syn38.mjs
-patches/_syntax_1.mjs
-patches/check2.mjs
-patches/*.XYVeal6t
-*.log
-*.apk
-*.idsig
-*.apk.idsig
+# node_modules и служебные данные API
 node_modules/
-tmp/
 .tmpgh/
+*.log

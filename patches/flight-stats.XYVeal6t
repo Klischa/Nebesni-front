@@ -1,0 +1,65 @@
+from pathlib import Path
+import os, re, subprocess, tempfile
+p = Path('work/index.html')
+original = p.read_bytes()
+s = original.decode('utf-8')
+def replace(old, new):
+    global s
+    if s.count(old) != 1:
+        raise RuntimeError(f'Неоднозначная правка: {old[:100]!r}')
+    s = s.replace(old, new, 1)
+replace('career.loadout34??={};', '''career.loadout34??={};
+if(!career.planeResults34||typeof career.planeResults34!=='object'||Array.isArray(career.planeResults34))career.planeResults34={};
+
+function flightResults34(id){
+ const data=career.planeResults34[id];
+ const number=k=>Number.isSafeInteger(data?.[k])&&data[k]>=0?data[k]:0;
+ const battles=number('battles'),wins=Math.min(battles,number('wins'));
+ return {battles,wins,kills:number('kills'),seconds:number('seconds')};
+}
+
+function recordFlight34(id,win,airKills,elapsed){
+ const r=flightResults34(id);
+ r.battles++;
+ if(win)r.wins++;
+ r.kills+=Math.max(0,Math.floor(airKills));
+ r.seconds+=Math.max(0,Math.floor(elapsed));
+ career.planeResults34[id]=r;
+}''')
+replace(" $('careerInfo').innerHTML=\n 'Боёв: '+career.battles+\n ' • Побед: '+career.victories+\n '<br>Сбито: '+career.kills;", """ const r=flightResults34(p.id);
+ $('careerInfo').innerHTML=
+ 'Статистика этой модификации<br>Вылетов: '+r.battles+
+ ' • Побед: '+r.wins+' • Поражений: '+(r.battles-r.wins)+
+ '<br>Сбито: '+r.kills+' • Налёт: '+Math.floor(r.seconds/60)+' мин';""")
+replace(' if(CAMPAIGN34.active){CAMPAIGN34.finish(win,reason);return;}', ''' if(player)recordFlight34(player.p.id,win,kills,battleTime);
+ if(CAMPAIGN34.active){save();CAMPAIGN34.finish(win,reason);return;}''')
+replace(' career.xp[selected.n]+=xp;\n career.kills+=kills;\n career.battles++;\n\n if(win)career.victories++;', ' career.xp[player.p.n]+=xp;')
+replace(' const range=260;\n let target=null,best=range*range;', ' const range=205;\n let target=null,best=range*range;')
+replace(' a.gunnerCool=.26;', ' a.gunnerCool=.66+Math.random()*.24;')
+replace(' const spread=.038;', ' const spread=.16;')
+replace('traceGun34(a,targets,a===player?2.5:1.8,range+5,a.gunnerAmmo%2===1);', 'traceGun34(a,targets,a===player?1.2:.9,range+5,a.gunnerAmmo%2===1);')
+with tempfile.TemporaryDirectory() as d:
+    blocks = re.findall(r'<script\b[^>]*>(.*?)</script>', s, re.S)
+    assert len(blocks) >= 2
+    for i, block in enumerate(blocks):
+        q = Path(d) / f'check{i}.mjs'
+        q.write_text(block, encoding='utf-8')
+        subprocess.run(['node', '--check', str(q)], check=True)
+    candidate = Path(d)/'index.html'
+    candidate.write_text(s, encoding='utf-8')
+    subprocess.run(['node', 'tests/campaign34.cjs', str(candidate)], check=True)
+backup = Path('orig/index-pre-flight-stats34.html')
+try:
+    with backup.open('xb') as f:
+        f.write(original)
+except FileExistsError:
+    pass
+fd, tmp = tempfile.mkstemp(prefix='.flight-stats.', dir=p.parent)
+try:
+    with os.fdopen(fd, 'wb') as f:
+        f.write(s.encode('utf-8'))
+    os.replace(tmp, p)
+finally:
+    if os.path.exists(tmp):
+        os.unlink(tmp)
+print('Статистика по модификациям и баланс стрелков обновлены; резервная копия:', backup)

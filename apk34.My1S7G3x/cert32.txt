@@ -1,0 +1,4 @@
+V3.0 Signer: certificate DN: CN=SkyFront Offline
+V3.0 Signer: certificate SHA-256 digest: 70d8bb2059b342b1604543c279541df0ac79bfebf55d33fdcf65cb02d38a294e
+V3.0 Signer: certificate SHA-1 digest: 6309891ba7e84dbb8f7072ef0e88ae0353a3e39e
+V3.0 Signer: certificate MD5 digest: 89a113cef89efaa37accd102f4bbba64
